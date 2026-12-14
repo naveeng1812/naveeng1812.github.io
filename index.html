@@ -410,9 +410,17 @@ window.NFX = (function () {
     return e;
   }
 
-  async function login(email) {
-    var r = await db.rpc('journal_login', { p_email: String(email || '').trim() });
-    if (r.error) throw new Error(r.error.message || 'login_failed');
+  async function login(email, password) {
+    var r = await db.rpc('journal_login', {
+      p_email:    String(email || '').trim(),
+      p_password: String(password || '')
+    });
+    if (r.error) {
+      var e = new Error(r.error.message || 'login_failed');
+      if (r.error.code === '28P01') e.code = 'bad_password';
+      if (r.error.code === '22023') e.code = 'weak_password';
+      throw e;
+    }
     localStorage.setItem(LOGIN_KEY, JSON.stringify(r.data));
     return r.data;
   }
@@ -447,6 +455,15 @@ window.NFX = (function () {
   function currentEmail() {
     var s = session();
     return s ? s.email : '';
+  }
+
+  function maskEmail(email) {
+    if (!email) return '';
+    var at = email.indexOf('@');
+    if (at < 1) return '•••';
+    var name = email.slice(0, at);
+    var domain = email.slice(at);
+    return name.slice(0, 2) + '•••' + domain;
   }
 
   function signOut() {
@@ -488,9 +505,11 @@ window.NFX = (function () {
     overlay.innerHTML =
       '<form class="nfx-auth-card" id="nfx-auth-form">' +
         '<h2>NaveenFX Pro</h2>' +
-        '<p>Enter any email to open your journal. Nothing is sent and nothing is verified — the address just names the record your trades are saved under.</p>' +
-        '<input id="nfx-auth-email" type="email" autocomplete="email" required ' +
+        '<p>Sign in with an email and a password. The first time you use an email, the password you type becomes its password.</p>' +
+        '<input id="nfx-auth-email" type="email" autocomplete="username" required ' +
                'placeholder="you@gmail.com" value="' + (prefill || '') + '">' +
+        '<input id="nfx-auth-pass" type="password" autocomplete="current-password" required ' +
+               'placeholder="Password (at least 4 characters)">' +
         '<button type="submit" id="nfx-auth-go">Open my journal</button>' +
         '<p class="nfx-auth-msg" id="nfx-auth-msg"></p>' +
       '</form>';
@@ -498,26 +517,34 @@ window.NFX = (function () {
 
     var msg = overlay.querySelector('#nfx-auth-msg');
     var btn = overlay.querySelector('#nfx-auth-go');
-    var input = overlay.querySelector('#nfx-auth-email');
+    var email = overlay.querySelector('#nfx-auth-email');
+    var pass = overlay.querySelector('#nfx-auth-pass');
 
     overlay.querySelector('#nfx-auth-form').addEventListener('submit', async function (ev) {
       ev.preventDefault();
-      var email = input.value.trim();
-      if (!email) return;
+      var e = email.value.trim();
+      var p = pass.value;
+      if (!e || !p) return;
       btn.disabled = true;
       msg.className = 'nfx-auth-msg';
       msg.textContent = 'Opening…';
       try {
-        await login(email);
+        await login(e, p);
         location.reload();
       } catch (err) {
         btn.disabled = false;
         msg.className = 'nfx-auth-msg err';
-        msg.textContent = 'Could not open that journal. Check the email address and try again.';
+        if (err.code === 'bad_password') {
+          msg.textContent = 'Wrong password for that email.';
+        } else if (err.code === 'weak_password') {
+          msg.textContent = 'Use at least 4 characters for the password.';
+        } else {
+          msg.textContent = 'Could not open that journal. Check the email and password.';
+        }
       }
     });
 
-    setTimeout(function () { input.focus(); }, 60);
+    setTimeout(function () { email.focus(); }, 60);
   }
 
   function hideSignIn() {
@@ -530,10 +557,10 @@ window.NFX = (function () {
     injectStyles();
     var el = document.createElement('div');
     el.className = 'nfx-auth-who';
-    el.textContent = s.email + ' · sign out';
-    el.title = 'Signed in as ' + s.email + ' — click to sign out';
+    el.textContent = maskEmail(s.email) + ' · sign out';
+    el.title = 'Sign out';
     el.addEventListener('click', function () {
-      if (confirm('Sign out of ' + s.email + '?')) signOut();
+      if (confirm('Sign out of this journal?')) signOut();
     });
     document.body.appendChild(el);
   }
@@ -697,7 +724,7 @@ async function load(){
  if(!validBook(book)||!Number.isSafeInteger(r.version))throw Error();
  accounts=book.accounts;selectState(currentId||lastUsed());version=r.version;locked=false;$('#notice').hidden=true;
  }catch(e){locked=true;accounts=asBook({...initial(),preview:false}).accounts;selectState('personal');
- if(e&&e.message==='unauthenticated'){NFX.showSignIn();warn('Enter your email to open your journal.')}
+ if(e&&e.message==='unauthenticated'){NFX.showSignIn();warn('Sign in with your email and password to open your journal.')}
  else warn('Could not load the journal. Check your connection and reload. Saving is paused to protect existing entries.')}
  render();
 }
